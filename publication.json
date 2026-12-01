@@ -12,7 +12,7 @@
     "metadataSource": "starhermit.txt",
     "createdAt": "2026-09-01T07:01:01.579799+00:00",
     "coverArtSource": "manifest",
-    "coverArtUpdatedAt": "2026-11-28T15:42:45.832619+00:00",
+    "coverArtUpdatedAt": "2026-12-01T19:44:39.196404+00:00",
     "submittedByUserId": "2712e04e-461b-4d23-81ae-e40b429128a8",
     "submittedByUsername": "starhermit",
     "hosting": {
@@ -22,9 +22,9 @@
       "pinnedCommitSha": null,
       "deployedCommitSha": null,
       "deployError": null,
-      "deployedAt": "2026-11-28T15:42:45.817211+00:00",
+      "deployedAt": "2026-12-01T19:44:39.167922+00:00",
       "externalLaunchUrl": null,
-      "engineVersion": "1.53.0",
+      "engineVersion": "1.55.0",
       "deployWarning": null
     },
     "description": "Complete station tasks, investigate suspicious behavior, and uncover saboteurs in a clockwork social-deduction game.",
@@ -36,19 +36,19 @@
     "links": [],
     "isDisabled": false
   },
-  "publishedAt": "2026-11-28T15:42:46.326Z",
-  "sourceCommit": "c5a03426a775348ecc0055a2c6ac6fb0f9025b2e",
-  "bytesReceived": 3647839,
-  "archiveSha256": "fcbc9d103c16b9b8f79fda74d1f2c886517b09e679949a092f8f8babd3b98796",
+  "publishedAt": "2026-12-01T19:44:39.370Z",
+  "sourceCommit": "a99c6b92d40462b380403ca5ec80bddd91fcdfd9",
+  "bytesReceived": 3647744,
+  "archiveSha256": "ce0356ed01ef2d7a38c7466030ff788eb3d170a805af21859c6654023b3c134e",
   "indexSha256": "89c92e38f91139c3a21e02bb761d3a6e1be302ed69fd7899cbd78b9b029647c1",
   "result": {
     "clientPublished": true,
     "serverImageLoaded": false,
     "imageDigest": null,
-    "bytesReceived": 3647839,
+    "bytesReceived": 3647744,
     "mode": "replace",
     "filesRemoved": 0,
-    "engineVersion": "1.53.0",
+    "engineVersion": "1.55.0",
     "deployWarning": null
   },
   "liveVerification": {
