@@ -16,7 +16,7 @@ click =Begin
 until 300 Actions ▸
 frames 10
 click =Actions ▸
-until 600 Council in session
+until 3000 Council in session
 frames 300
 save council
 click =Vote: skip

@@ -68,6 +68,12 @@ function stageConfig(i) {
     taskCount,
     elimCooldown: Math.max(5, 10 - d),
   };
+  // Later stages bring the station's extra mechanics in one at a time.
+  const mods = [];
+  if (i >= 12) mods.push('fault', 'crates');
+  if (i >= 16) mods.push('jam', 'clerk');
+  if (i >= 20 && playerCount >= 6) mods.push('shafts', 'neutral');
+  if (mods.length) cfg.mods = mods;
   const par = 30 + taskCount * 5 + playerCount * 3 - d * 2;
   const goals = { tasks: taskCount, survive: true };
   // Limits must also reach the rules engine, which reads them from the config.
@@ -107,7 +113,7 @@ export function dailyStage(date) {
     name: 'Daily Chime ' + d.toISOString().slice(0, 10),
     version: CONTENT_VERSION,
     seed,
-    config: { seed, playerCount: 7, saboteurCount: 2, taskCount: 10, elimCooldown: 7 },
+    config: { seed, playerCount: 7, saboteurCount: 2, taskCount: 10, elimCooldown: 7, mods: ['fault', 'crates', 'jam', 'clerk', 'shafts', 'neutral'] },
     goals: { tasks: 10, survive: true },
     par: 90,
     difficulty: 3,

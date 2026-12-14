@@ -24,7 +24,8 @@ import { frame } from "starhermit:engine";
 import { bindingLabel } from "starhermit:input";
 import * as ui from "starhermit:ui";
 import { THEMES, TUTORIALS, JOURNEY } from "../src/content.js";
-import { stageTitle, mechanicName, logText, roomName, playerName, taskLabel, reasonText, scorePartName, achievementName } from "../src/labels.js";
+import { STATION_ROOMS, FAULT_DEADLINE, faultRepairsLeft } from "../src/rules.js";
+import { stageTitle, mechanicName, logText, roomLedger, roomName, playerName, taskLabel, reasonText, scorePartName, achievementName, allegianceLine } from "../src/labels.js";
 import { sh, T } from "./i18n.ts";
 import * as render from "./render.ts";
 import * as platform from "./platform.ts";
@@ -384,6 +385,12 @@ function actionItems(): { id: string; label: string; run: () => void }[] {
   for (const a of acts) {
     if (a.type === "move") out.push({ id: "move:" + a.room, label: T("Go: {room}", { room: roomName(a.room) }), run: () => A.humanAct({ type: "move", room: a.room }) });
     else if (a.type === "task") out.push({ id: "task:" + a.task, label: T("Do: {task}", { task: taskLabel(s, a.task) }), run: () => A.humanAct({ type: "task", task: a.task }) });
+    else if (a.type === "busy") out.push({ id: "busy:" + a.task, label: T("Look busy: {task}", { task: taskLabel(s, a.task) }), run: () => A.humanAct({ type: "busy", task: a.task }) });
+    else if (a.type === "fault") out.push({ id: "fault", label: T("Start a fault"), run: () => A.humanAct({ type: "fault" }) });
+    else if (a.type === "repair") out.push({ id: "repair", label: T("Repair the fault"), run: () => A.humanAct({ type: "repair" }) });
+    else if (a.type === "shaft") out.push({ id: "shaft:" + a.room, label: T("Use the shaft to {room}", { room: roomName(a.room) }), run: () => A.humanAct({ type: "shaft", room: a.room }) });
+    else if (a.type === "jam") out.push({ id: "jam:" + a.room, label: T("Jam the door to {room}", { room: roomName(a.room) }), run: () => A.humanAct({ type: "jam", room: a.room }) });
+    else if (a.type === "open") out.push({ id: "open:" + a.crate, label: T("Open the crate"), run: () => A.humanAct({ type: "open", crate: a.crate }) });
     else if (a.type === "report") out.push({ id: "report:" + a.body, label: T("⚠ Report incident"), run: () => A.humanAct({ type: "report", body: a.body }) });
     else if (a.type === "eliminate") out.push({ id: "eliminate:" + a.target, label: T("Eliminate {name}", { name: playerName(s, a.target) }), run: () => A.humanAct({ type: "eliminate", target: a.target }) });
     else if (a.type === "call") out.push({ id: "call", label: T("Ring the chime"), run: () => A.humanAct({ type: "call" }) });
@@ -403,6 +410,7 @@ function progressLine(): string {
   const done = s.tasks.filter((t: Any) => t.done).length;
   const alive = s.players.filter((p: Any) => p.alive).length;
   let txt = T("Tasks {done}/{total} · {alive} aboard · tick {tick}", { done, total: s.tasks.length, alive, tick: s.tick });
+  if (s.fault) txt += " · " + T("Fault in the {room}: {n} repairs left", { room: roomName(s.fault.room), n: faultRepairsLeft(s) }) + " · " + T("{n} ticks left", { n: Math.max(0, FAULT_DEADLINE - (s.elapsedTicks - s.fault.since)) });
   if (s.goals.timeLimit != null) txt += " · " + T("{n} ticks left", { n: Math.max(0, s.goals.timeLimit - s.elapsedTicks) });
   if (s.goals.moveLimit != null) {
     let mv = 0; for (const k of Object.keys(s.moveCounts)) mv += s.moveCounts[k];
@@ -411,9 +419,14 @@ function progressLine(): string {
   return txt;
 }
 const LOG_CLS: Record<string, string> = { task: "log-good", end: "log-good", eliminate: "log-bad", eject: "log-bad" };
+function ledgerButton(w: number): void {
+  wideButton("open-ledger", T("Room Ledger"), w, "btn-subtle", A.showLedger, 14.7);
+}
 /** The left rail: objective, progress, the lesson's step, the last seven log lines. */
 function statusRail(w: number, lines = 7): void {
   title(app.stage ? stageTitle(app.stage) : "Hidden Council", w, "objective");
+  const who = allegianceLine(A.state(), A.myId());
+  if (who) para(who, w, "accent");
   para(progressLine(), w, "progress");
   const tut = A.tutorialText();
   if (tut) para(tut, w, "accent");
@@ -467,6 +480,7 @@ function rails(): void {
     const w = VW - 16;
     ui.place("rail-status", { anchor: "top", y: top }, () => {
       ui.scrollArea("status-scroll", { width: w - 2 * pad, height: VH * 0.24 - 2 * pad }, () => ui.id("status-c").column(T("Objective and progress"), () => statusRail(w - 2 * pad - 12, 4), { spacing: 4, width: w - 2 * pad - 12 }), { scrollTo: { top: Infinity } });
+      ledgerButton(w - 2 * pad);
     }, { style: railCls, width: w, padding: pad });
     ui.place("rail-actions", { anchor: "bottom", y: 8 }, () => {
       const items = actionItems().length;
@@ -478,13 +492,16 @@ function rails(): void {
   }
   const short = shortLandscape();
   const h = Math.max(120, VH - top - (short ? 8 : 16));
-  const railBox = (id: string, name: string, w: number, anchor: "top-start" | "top-end", build: (iw: number) => void): ui.Rect => ui.place(id, { anchor, x: 12, y: top }, () => {
-    ui.scrollArea(`${id}-scroll`, { width: w - 2 * pad, height: h - 2 * pad }, () => ui.id(`${id}-c`).column(name, () => build(w - 2 * pad - 12), { spacing: 6, width: w - 2 * pad - 12 }));
+  const railBox = (id: string, w: number, anchor: "top-start" | "top-end", status: boolean): ui.Rect => ui.place(id, { anchor, x: 12, y: top }, () => {
+    const iw = w - 2 * pad - 12;
+    const name = status ? T("Objective and progress") : T("Actions");
+    if (status) ledgerButton(iw);
+    ui.scrollArea(`${id}-scroll`, { width: w - 2 * pad, height: h - 2 * pad - (status ? 48 : 0) }, () => ui.id(`${id}-c`).column(name, () => (status ? statusRail(iw) : actionRail(iw)), { spacing: 6, width: iw }));
   }, { style: railCls, width: w, height: h, padding: pad });
   if (wide()) {
     const lw = short ? 220 : 240, rw = short ? 220 : 260;
-    const l = railBox("rail-left", T("Objective and progress"), lw, left ? "top-end" : "top-start", (iw) => statusRail(iw));
-    const r = railBox("rail-right", T("Actions"), rw, left ? "top-start" : "top-end", (iw) => actionRail(iw));
+    const l = railBox("rail-left", lw, left ? "top-end" : "top-start", true);
+    const r = railBox("rail-right", rw, left ? "top-start" : "top-end", false);
     render.setInsets((left ? r : l).width / f.width, (left ? l : r).width / f.width);
     return;
   }
@@ -492,7 +509,7 @@ function rails(): void {
   if (!app.drawer) return;
   const w = Math.min(short ? 220 : 240, VW * 0.84);
   const isLeft = app.drawer === "left";
-  railBox(`drawer-${app.drawer}`, isLeft ? T("Objective and progress") : T("Actions"), w, isLeft !== left ? "top-start" : "top-end", (iw) => (isLeft ? statusRail(iw) : actionRail(iw)));
+  railBox(`drawer-${app.drawer}`, w, isLeft !== left ? "top-start" : "top-end", isLeft);
 }
 function gameHud(): void {
   if (!A.inSession() || !A.state()) { A.showTitle(); return; }
@@ -501,6 +518,20 @@ function gameHud(): void {
 }
 
 // ------------------------------------------------------------------ dialogs
+function ledgerDialog(): void {
+  const label = T("Room Ledger");
+  const rooms = STATION_ROOMS.map((room) => room.id);
+  card("ledger", label, 500, (w) => {
+    title(label, w);
+    const opts = [T("All rooms"), ...rooms.map(roomName)];
+    app.ledgerRoom = ui.id("ledger-room").style(__l10nStyle({ width: w })).select(T("Room"), app.ledgerRoom, opts);
+    const rows = roomLedger(A.state().log, rooms[app.ledgerRoom - 1]);
+    if (!rows.length) para(T("No entries yet."), w, "muted");
+    for (const entry of rows) {
+      para(T("Tick {tick} · {arrival}", { tick: entry.tick, arrival: logText(entry) }), w, "log-line");
+    }
+  }, (w) => buttonRows("ledger-foot", [{ id: "ledger-back", label: back(), cls: "btn-subtle", run: A.closeLedger }], w), A.closeLedger);
+}
 function pauseDialog(): void {
   card("pause", T("Paused"), 520, (w) => {
     title(T("Paused"), w);
@@ -584,6 +615,7 @@ function drawScreensImmediate(): void {
   if (app.screen === "game") {
     if (app.modal === "pause") pauseDialog();
     else if (app.modal === "help") helpDialog();
+    else if (app.modal === "ledger") ledgerDialog();
     else if (app.modal === "results") resultsDialog();
   }
 }

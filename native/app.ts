@@ -19,7 +19,7 @@ import { legalActions } from "../src/rules.js";
 import { SoloSession, setSessionTimers } from "../src/session.js";
 import { THEMES, JOURNEY, TUTORIALS, dailyStage, practiceStage, challengeStage } from "../src/content.js";
 import { CouncilClient } from "../src/hosted.js";
-import { logText, roomName, rejectText, hintText } from "../src/labels.js";
+import { logText, roomName, rejectText, hintText, allegianceLine } from "../src/labels.js";
 import { sh, T } from "./i18n.ts";
 import * as render from "./render.ts";
 import * as audio from "./audio.ts";
@@ -29,7 +29,7 @@ import * as platform from "./platform.ts";
 type Any = any;
 
 export type Screen = "title" | "modes" | "setup" | "tutorials" | "journey" | "practice" | "challenges" | "hosted" | "settings" | "help" | "game";
-export type Modal = "pause" | "help" | "results" | null;
+export type Modal = "pause" | "help" | "ledger" | "results" | null;
 export interface ResultsMeta { board: "loading" | platform.BoardRow[] | null | undefined; lbLine: string | null }
 
 export const app = {
@@ -51,7 +51,10 @@ export const app = {
   caption: null as null | { text: string; until: number },
   focusIndex: 0,
   drawer: null as null | "left" | "right",
+  ledgerRoom: 0,
   overview: false,
+  /** The camera has already pulled out for this council. */
+  meetingFramed: false,
   result: null as Any,
   fresh: [] as string[],
   meta: { board: undefined, lbLine: null } as ResultsMeta,
@@ -154,6 +157,16 @@ export function showHelp(from: "title" | "pause"): void {
 export function closeHelp(): void {
   if (app.modal === "help") openModal("pause"); else showTitle();
 }
+export function showLedger(): void {
+  if (app.modal || app.phase !== "active") return;
+  app.session?.pause();
+  openModal("ledger");
+}
+export function closeLedger(): void {
+  if (app.modal !== "ledger") return;
+  app.session?.resume();
+  openModal(null);
+}
 
 function teardown(): void {
   clearTimers("session");
@@ -163,7 +176,9 @@ function teardown(): void {
   if (app.lobby) { app.lobby.leave(); app.lobby = null; }
   app.tutorial = null;
   app.drawer = null;
+  app.ledgerRoom = 0;
   app.overview = false;
+  app.meetingFramed = false;
   app.result = null;
   app.focusIndex = 0;
   render.endSession();
@@ -206,7 +221,11 @@ function countdown(): void {
     } else {
       app.phase = "active";
       cue("start", app.stage ? app.stage.seed : 1);
-      announce(T("Go. {goal}", { goal: app.stage.tutorialText || T("Complete the station tasks.") }));
+      const me = app.session?.state.players.find((p: Any) => p.id === myId());
+      const goal = app.tutorial
+        ? (tutorialText() || T("Complete the station tasks."))
+        : (me ? allegianceLine(app.session!.state, me.id) : T("Complete the station tasks."));
+      announce(T("Go. {goal}", { goal }));
       app.session?.scheduleAi();
     }
   };
@@ -271,13 +290,23 @@ function refreshTargets(): void {
   render.showLegalTargets(platform.options.hints && app.assists ? acts.filter((a) => a.type === "move").map((a) => a.room) : []);
 }
 function onState(s: Any, events: Any[]): void {
-  render.syncState(s);
+  render.syncState(s, myId());
   const me = s.players.find((p: Any) => p.id === myId());
-  if (me && me.room !== render.focusedRoom() && !app.overview) render.placeCamera(me.room, false);
+  if (s.phase === "meeting") {
+    // One pull-back when the council opens, so the incident and every name are in frame.
+    if (!app.meetingFramed) {
+      app.meetingFramed = true;
+      app.overview = true;
+      render.setOverview(true, false);
+    }
+  } else if (app.meetingFramed) {
+    app.meetingFramed = false;
+  }
+  if (me && me.room !== render.focusedRoom() && !app.overview && s.phase !== "meeting") render.placeCamera(me.room, false);
   refreshTargets();
   for (const e of events) {
     if (!e || !e.kind) continue;
-    const snd = SOUND[e.kind];
+    const snd = e.kind === "eject" && /^No one/.test(e.text || "") ? null : SOUND[e.kind];
     if (snd) cue(snd, s.tick + (s.seed || 0));
     if (["meeting", "eject", "eliminate", "end"].includes(e.kind)) announce(logText(e));
   }

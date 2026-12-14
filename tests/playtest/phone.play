@@ -1,0 +1,43 @@
+# viewport 390x844@1
+# First-time phone player: title, Help, the first tutorial, two moves, the map.
+until 600 Hidden Council
+frames 40
+save 01-title
+touch =Help
+until 180 How to Play
+frames 20
+save 02-help
+touch =← Back
+until 180 Hidden Council
+frames 15
+touch =▶ Play
+until 180 Choose Your Session
+frames 15
+save 03-modes
+touch =Tutorial
+until 180 Tutorial Lessons
+frames 15
+save 04-lessons
+touch =Getting Around
+until 500 Rooms are joined
+frames 180
+save 05-station
+touch Go: Gearwright Workshop
+until 400 Good. Move once more
+frames 40
+save 06-moved
+touch Go:
+until 600 Lesson complete
+frames 40
+save 07-lesson
+touch =🗺️ Map
+frames 40
+save 08-map
+touch =⏸ Pause
+until 120 Leave Session
+frames 12
+save 09-pause
+touch =Leave Session
+until 300 Hidden Council
+frames 15
+save 10-title

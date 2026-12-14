@@ -95,6 +95,159 @@ test('eliminate: requires saboteur, same room, no witness; cooldown enforced', (
   assert(!r2.ok && (r2.reason === 'cooldown' || r2.reason === 'witnessed'));
 });
 
+test('look busy: saboteur fakes a task line, nothing completes, crew cannot', () => {
+  const s = rules.createInitialState(CFG);
+  const sab = s.players.find((p) => p.role === 'saboteur');
+  const crew = s.players.find((p) => p.role === 'crew');
+  const t = s.tasks[0];
+  sab.room = t.room; crew.room = t.room;
+  assert(rules.legalActions(s, sab.id).some((a) => a.type === 'busy' && a.task === t.id));
+  assert(!rules.legalActions(s, crew.id).some((a) => a.type === 'busy'));
+  const bad = rules.applyCommand(s, { id: 'lb0', type: 'busy', player: crew.id, task: t.id });
+  assert(!bad.ok && bad.reason === 'not_saboteur');
+  const r = rules.applyCommand(s, { id: 'lb1', type: 'busy', player: sab.id, task: t.id });
+  assert(r.ok, JSON.stringify(r));
+  const task = rules.applyCommand(s, { id: 'lb2', type: 'task', player: crew.id, task: t.id });
+  // The fake work line is byte-identical in shape to a real one.
+  assert.strictEqual(r.state.log.at(-1).text.replace(sab.name, 'X'), task.state.log.at(-1).text.replace(crew.name, 'X'));
+  assert.strictEqual(r.state.log.at(-1).kind, 'task');
+  assert.strictEqual(r.state.tasks[0].done, false);
+  assert.strictEqual(r.state.stats.tasksBy[sab.id], undefined);
+  assert.strictEqual(r.state.tick, s.tick + 1);
+  // Wrong room and finished tasks are refused.
+  const away = s.tasks.find((x) => x.room !== t.room);
+  if (away) assert.strictEqual(rules.applyCommand(s, { id: 'lb3', type: 'busy', player: sab.id, task: away.id }).reason, 'wrong_room');
+  t.done = true;
+  assert.strictEqual(rules.applyCommand(s, { id: 'lb4', type: 'busy', player: sab.id, task: t.id }).reason, 'task_done');
+});
+
+// ---------------------------------------------------- station mechanics --
+
+const MODS = ['fault', 'shafts', 'jam', 'clerk', 'neutral', 'crates'];
+const MCFG = Object.assign({}, CFG, { mods: MODS });
+const cmd = (n, type, player, extra) => Object.assign({ id: 'm' + n, type, player }, extra);
+
+test('mods are opt-in: a game without them has no new state or actions', () => {
+  const s = rules.createInitialState(CFG);
+  assert.strictEqual(s.mods, undefined);
+  const sab = s.players.find((p) => p.role === 'saboteur');
+  const kinds = new Set(rules.legalActions(s, sab.id).map((a) => a.type));
+  for (const t of ['fault', 'shaft', 'jam', 'open', 'repair']) assert(!kinds.has(t), t);
+  assert.strictEqual(s.players.filter((p) => p.clerk || p.neutral).length, 0);
+});
+
+test('a fault: saboteur starts it, crew repair it, it grows and ends the shift', () => {
+  let s = rules.createInitialState(MCFG);
+  const sab = s.players.find((p) => p.role === 'saboteur');
+  const crew = s.players.filter((p) => p.role === 'crew');
+  sab.room = 'core'; crew.forEach((c) => { c.room = 'core'; });
+  assert(!rules.legalActions(s, crew[0].id).some((a) => a.type === 'fault'));
+  let r = rules.applyCommand(s, cmd(1, 'fault', sab.id));
+  assert(r.ok); s = r.state;
+  assert.strictEqual(s.fault.room, 'core');
+  assert.strictEqual(rules.faultRepairsLeft(s), 3);
+  assert.strictEqual(rules.applyCommand(s, cmd(2, 'fault', sab.id)).reason, 'fault_active');
+  assert.strictEqual(rules.applyCommand(s, cmd(3, 'repair', crew[0].id)).ok, true);
+  // Elsewhere there is nothing to repair.
+  const far = rules.createInitialState(MCFG);
+  assert.strictEqual(rules.applyCommand(far, cmd(4, 'repair', crew[0].id)).reason, 'no_fault');
+  // Three repairs clear it and start a quiet spell.
+  for (let i = 0; i < 3; i++) { r = rules.applyCommand(s, cmd(10 + i, 'repair', crew[i % crew.length].id)); s = r.state; }
+  assert.strictEqual(s.fault, null);
+  assert.strictEqual(s.log.at(-1).text, 'The fault is cleared.');
+  assert(!rules.legalActions(s, sab.id).some((a) => a.type === 'fault'));
+  // Left alone it needs more repairs, then the saboteurs win.
+  s = rules.createInitialState(MCFG);
+  s.fault = { room: 'core', since: 0, fixes: 0 };
+  s.elapsedTicks = 16;
+  assert.strictEqual(rules.faultRepairsLeft(s), 5);
+  s.elapsedTicks = 25;
+  const w = rules.applyCommand(s, cmd(30, 'wait', s.players[0].id));
+  assert.strictEqual(w.state.winner, 'saboteurs');
+  assert.strictEqual(w.state.winReason, 'fault');
+});
+
+test('shafts join two rooms for saboteurs only and leave no log line', () => {
+  const s = rules.createInitialState(MCFG);
+  const sab = s.players.find((p) => p.role === 'saboteur');
+  const crew = s.players.find((p) => p.role === 'crew');
+  sab.room = rules.SHAFT_PAIR[0]; crew.room = rules.SHAFT_PAIR[0];
+  assert(rules.legalActions(s, sab.id).some((a) => a.type === 'shaft' && a.room === rules.SHAFT_PAIR[1]));
+  assert(!rules.legalActions(s, crew.id).some((a) => a.type === 'shaft'));
+  const r = rules.applyCommand(s, cmd(1, 'shaft', sab.id, { room: rules.SHAFT_PAIR[1] }));
+  assert(r.ok);
+  assert.strictEqual(r.state.players.find((p) => p.id === sab.id).room, rules.SHAFT_PAIR[1]);
+  assert.strictEqual(r.state.log.length, s.log.length);
+});
+
+test('a jammed door blocks both ways for a few ticks; the clerk sees a jammer in the room', () => {
+  let s = rules.createInitialState(MCFG);
+  const sab = s.players.find((p) => p.role === 'saboteur');
+  const clerk = s.players.find((p) => p.clerk);
+  const crew = s.players.find((p) => p.role === 'crew' && !p.clerk);
+  sab.room = 'core'; clerk.room = 'core'; crew.room = 'workshop';
+  const r = rules.applyCommand(s, cmd(1, 'jam', sab.id, { room: 'workshop' }));
+  assert(r.ok); s = r.state;
+  assert(s.log.some((e) => e.kind === 'jam' && !e.text.includes(sab.name)));
+  assert(s.log.some((e) => e.kind === 'clerk' && e.text.includes(sab.name)));
+  assert(!rules.legalActions(s, crew.id).some((a) => a.type === 'move' && a.room === 'core'));
+  assert.strictEqual(rules.applyCommand(s, cmd(2, 'move', crew.id, { room: 'core' })).reason, 'jammed');
+  s.tick += rules.JAM_TICKS;
+  assert(rules.legalActions(s, crew.id).some((a) => a.type === 'move' && a.room === 'core'));
+  // No clerk in the room: no extra line.
+  const t = rules.createInitialState(MCFG);
+  const sb = t.players.find((p) => p.role === 'saboteur');
+  t.players.forEach((p) => { if (p.id !== sb.id) p.room = 'foundry'; }); sb.room = 'core';
+  assert(!rules.applyCommand(t, cmd(3, 'jam', sb.id, { room: 'workshop' })).state.log.some((e) => e.kind === 'clerk'));
+});
+
+test('one visible clerk and one private neutral seat, deterministic from the seed', () => {
+  const a = rules.createInitialState(MCFG), b = rules.createInitialState(MCFG);
+  assert.deepStrictEqual(a.players, b.players);
+  assert.strictEqual(a.players.filter((p) => p.clerk).length, 1);
+  const neutral = a.players.filter((p) => p.neutral);
+  assert.strictEqual(neutral.length, 1);
+  assert.strictEqual(neutral[0].role, 'crew');
+  a.phase = 'over'; a.winner = 'saboteurs';
+  assert.strictEqual(rules.playerWon(a, neutral[0].id), true);
+  neutral[0].alive = false;
+  assert.strictEqual(rules.playerWon(a, neutral[0].id), false);
+});
+
+test('a crate opens once, writes an item line and uses the tick', () => {
+  let s = rules.createInitialState(MCFG);
+  const c = s.crates[0];
+  const p = s.players[0];
+  p.room = c.room;
+  assert(rules.legalActions(s, p.id).some((a) => a.type === 'open' && a.crate === c.id));
+  const r = rules.applyCommand(s, cmd(1, 'open', p.id, { crate: c.id }));
+  assert(r.ok); s = r.state;
+  assert.strictEqual(s.tick, 1);
+  assert.strictEqual(s.log.at(-1).kind, 'crate');
+  assert(!rules.legalActions(s, p.id).some((a) => a.type === 'open' && a.crate === c.id));
+  assert.strictEqual(rules.applyCommand(s, cmd(2, 'open', p.id, { crate: c.id })).reason, 'crate_open');
+});
+
+test('mod games terminate, replay to identical hashes and stay legal under the AI', () => {
+  for (let seed = 1; seed <= 25; seed++) {
+    const cfg = Object.assign({}, MCFG, { seed });
+    const final = rules.simulate(cfg, 3000);
+    assert.strictEqual(final.phase, 'over', 'seed ' + seed);
+  }
+  let s = rules.createInitialState(MCFG);
+  const cmds = [];
+  for (let n = 0; n < 150 && s.phase !== 'over'; n++) {
+    const pl = rules.alivePlayers(s)[n % rules.alivePlayers(s).length];
+    const c = rules.aiCommand(s, pl.id, 'r' + n);
+    assert(rules.isLegal(s, pl.id, c), JSON.stringify(c));
+    cmds.push(c); s = rules.applyCommand(s, c).state;
+  }
+  const rep = rules.replay(MCFG, cmds);
+  assert(rep.ok);
+  assert.strictEqual(rep.hashes.at(-1), rules.stateHash(s));
+  assert.deepStrictEqual(rules.deserialize(rules.serialize(s)).fault, s.fault);
+});
+
 test('report + vote flow: meeting, majority ejects saboteur, crew wins', () => {
   let s = rules.createInitialState(CFG);
   const sab = s.players.find((p) => p.role === 'saboteur');

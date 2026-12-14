@@ -14,7 +14,7 @@ const read = (p) => readFileSync(new URL(p, ROOT), 'utf8');
 const TABLES = JSON.parse(read('assets/strings.json'));
 const { JOURNEY, THEMES, TUTORIALS } = await import('../src/content.js');
 const { STATION_ROOMS, TASK_LABELS } = await import('../src/rules.js');
-const { LOG_FIXED, logText } = await import('../src/labels.js');
+const { LOG_FIXED, logText, roomLedger } = await import('../src/labels.js');
 const I18N = await import('../src/i18n.js');
 /** The tables as native/i18n.ts binds them: a locale, then its parent. */
 const PARENT = { 'en-GB': 'en-US', 'es-ES': 'es-419', 'fr-CA': 'fr-FR' };
@@ -59,10 +59,26 @@ test('station log shapes from the rules engine are recognised and translated', (
     'Alder moved to Brass Foundry.', 'Blythe completed: Patch the bellows.', 'Something went quiet in the Windup Aviary.',
     'An incident was reported by Corin.', 'An emergency chime was rung by Dessa.', 'Emmet was ejected from the station. A saboteur is unmasked.',
     'Farra was ejected from the station. They were loyal crew.', 'Gosse voted.', 'Hilde waited.', 'No one was ejected.',
+    'A fault flares in the Brass Foundry.', 'Ivo worked on the fault.', 'The door between the Pendulum Core and the Gearwright Workshop jams.',
+    'The clerk saw Kett at the jammed door.', 'Lumen opened a crate in the Windup Aviary: tool marks lead toward the Brass Foundry.',
+    'The fault is cleared.', 'The fault ran the shift out. The saboteurs prevail.',
   ];
   for (const text of lines) assert.equal(logText({ text }), text);
   lang = 'de-DE';
   try {
     for (const text of lines) assert.notEqual(logText({ text }), text, text);
   } finally { lang = 'en-US'; }
+});
+
+test('room ledger filters recent public arrivals without leaking ejections', () => {
+  const move = (tick, text) => ({ tick, kind: 'move', text });
+  const old = move(1, 'Alder moved to Pendulum Core.');
+  const gallery = move(18, 'Dessa moved to Chronicle Gallery.');
+  const foundry = move(19, 'Alder moved to Brass Foundry.');
+  const log = [old, ...Array.from({ length: 16 }, (_, i) => ({ tick: i + 2, kind: 'wait', text: 'Dessa waited.' })),
+    gallery, foundry, { tick: 20, kind: 'eject', text: 'Alder was ejected from the station. A saboteur is unmasked.' }];
+  assert.deepEqual(roomLedger(log), [foundry, gallery]);
+  assert.deepEqual(roomLedger(log, 'gallery'), [gallery]);
+  assert.deepEqual(roomLedger(log, 'core'), []);
+  assert.equal(log[0], old);
 });

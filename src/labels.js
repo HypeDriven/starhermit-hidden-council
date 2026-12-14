@@ -21,7 +21,23 @@ export function roomName(id) {
 
 export function playerName(state, id) {
   const p = state.players.find((x) => x.id === id);
-  return p ? p.name : id;
+  if (!p) return id;
+  return p.clerk ? T('{name} (clerk)', { name: p.name }) : p.name;
+}
+
+/** Nameplate: the seat's name, the local player marked. */
+export function pawnLabel(state, id, youId) {
+  const name = playerName(state, id);
+  return id === youId ? T('{name} (you)', { name }) : name;
+}
+
+/** The local seat's allegiance, in words, from the first frame of play. */
+export function allegianceLine(state, id) {
+  const p = state.players.find((x) => x.id === id);
+  if (!p) return '';
+  if (p.neutral) return T('Neutral brief: stay alive until the session ends.');
+  if (p.role === 'saboteur') return T('You are {name} · the saboteur', { name: playerName(state, id) });
+  return T('You are {name} · loyal crew', { name: playerName(state, id) });
 }
 
 export function taskLabel(state, id) {
@@ -36,6 +52,7 @@ export function reasonText(r) {
     case 'parity': return T('the council was overrun');
     case 'time_limit': return T('the clock ran out');
     case 'move_limit': return T('too many moves spent');
+    case 'fault': return T('the fault ran out the shift');
     case 'abandoned': return T('the council emptied');
     default: return r || T('session ended');
   }
@@ -92,6 +109,8 @@ export function rejectText(reason) {
     game_over: L('the session is over'), player_dead: L('you are out of the session'),
     not_active: L('the session is not running'), undo_not_allowed: L('undo is only available in practice'),
     nothing_to_undo: L('nothing to undo'), duplicate_command: L('that action was already sent'),
+    jammed: L('that door is jammed'), no_fault: L('there is no fault to repair'), fault_active: L('a fault is already burning'),
+    crate_open: L('that crate is already open'), bad_crate: L('there is no crate here'),
     not_seated: L('you have no seat at this council'), not_connected: L('not connected to the council'),
   };
   return map[reason] ? map[reason]() : String(reason || '').replace(/_/g, ' ');
@@ -116,14 +135,25 @@ export function hintText(acts) {
 // Station log lines come from the rules engine in English (they travel in the
 // shared state); render the known shapes in the current language.
 const ROOM_BY_NAME = Object.fromEntries(Object.entries(ROOM_NAMES).map(([id, n]) => [n, id]));
+const MOVE_LOG = /^(.+) moved to (.+)\.$/;
+
+/** Recent arrivals from public log records only, newest first. */
+export function roomLedger(log, room) {
+  return log.slice(-16).reverse().filter((entry) => {
+    if (entry.kind !== 'move' || !Number.isInteger(entry.tick)) return false;
+    const match = MOVE_LOG.exec(entry.text);
+    const destination = match && Object.hasOwn(ROOM_BY_NAME, match[2]) && ROOM_BY_NAME[match[2]];
+    return destination && (!room || room === destination);
+  });
+}
 export const LOG_FIXED = [
   'The station clock ran out. The saboteurs prevail.', 'Too many wasted motions. The saboteurs prevail.',
   'Every task is complete. The crew restores the station.', 'All saboteurs have been voted out. The crew prevails.',
   'The saboteurs hold the council. The station falls silent.', 'No one was ejected.',
-  'The session begins.',
+  'The session begins.', 'The fault is cleared.', 'The fault ran the shift out. The saboteurs prevail.',
 ];
 const LOG_PATTERNS = [
-  [/^(.+) moved to (.+)\.$/, (m) => T('{name} moved to {room}.', { name: m[1], room: ROOM_BY_NAME[m[2]] ? T(m[2]) : m[2] })],
+  [MOVE_LOG, (m) => T('{name} moved to {room}.', { name: m[1], room: ROOM_BY_NAME[m[2]] ? T(m[2]) : m[2] })],
   [/^(.+) completed: (.+)\.$/, (m) => T('{name} completed: {task}.', { name: m[1], task: T(m[2]) })],
   [/^Something went quiet in the (.+)\.$/, (m) => T('Something went quiet in the {room}.', { room: ROOM_BY_NAME[m[1]] ? T(m[1]) : m[1] })],
   [/^An incident was reported by (.+)\.$/, (m) => T('An incident was reported by {name}.', { name: m[1] })],
@@ -131,6 +161,11 @@ const LOG_PATTERNS = [
   [/^(.+) was ejected from the station\. A saboteur is unmasked\.$/, (m) => T('{name} was ejected from the station. A saboteur is unmasked.', { name: m[1] })],
   [/^(.+) was ejected from the station\. They were loyal crew\.$/, (m) => T('{name} was ejected from the station. They were loyal crew.', { name: m[1] })],
   [/^(.+) voted\.$/, (m) => T('{name} voted.', { name: m[1] })],
+  [/^A fault flares in the (.+)\.$/, (m) => T('A fault flares in the {room}.', { room: ROOM_BY_NAME[m[1]] ? T(m[1]) : m[1] })],
+  [/^(.+) worked on the fault\.$/, (m) => T('{name} worked on the fault.', { name: m[1] })],
+  [/^The door between the (.+) and the (.+) jams\.$/, (m) => T('The door between the {a} and the {b} jams.', { a: ROOM_BY_NAME[m[1]] ? T(m[1]) : m[1], b: ROOM_BY_NAME[m[2]] ? T(m[2]) : m[2] })],
+  [/^The clerk saw (.+) at the jammed door\.$/, (m) => T('The clerk saw {name} at the jammed door.', { name: m[1] })],
+  [/^(.+) opened a crate in the (.+): tool marks lead toward the (.+)\.$/, (m) => T('{name} opened a crate in the {room}: tool marks lead toward the {there}.', { name: m[1], room: ROOM_BY_NAME[m[2]] ? T(m[2]) : m[2], there: ROOM_BY_NAME[m[3]] ? T(m[3]) : m[3] })],
   [/^(.+) waited\.$/, (m) => T('{name} waited.', { name: m[1] })],
 ];
 export function logText(e) {

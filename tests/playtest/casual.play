@@ -1,0 +1,31 @@
+# viewport 1280x720@1
+# Casual player, about two minutes: Daily Chime, read the role, start a fault, look around.
+until 600 Hidden Council
+frames 30
+save 01-title
+click =Daily Chime
+until 500 Your move
+until 180 the saboteur
+frames 180
+save 02-start
+click =Start a fault
+frames 50
+save 03-fault
+click =🗺️ Map
+frames 40
+save 04-map
+click =🗺️ Map
+frames 30
+save 05-back
+frames 400
+save 06-watch
+frames 500
+save 07-watch
+frames 600
+save 08-watch
+frames 700
+save 09-watch
+frames 800
+save 10-watch
+frames 900
+save 11-two-minutes

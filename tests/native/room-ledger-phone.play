@@ -1,0 +1,25 @@
+# viewport 390x844@1
+until 500 =▶ Play
+touch =▶ Play
+until 120 =Tutorial
+touch =Tutorial
+until 120 =Getting Around
+touch =Getting Around
+until 500 =Room Ledger
+frames 130
+touch Go: Gearwright Workshop
+until 160 moved to Gearwright Workshop.
+touch =Room Ledger
+until 120 Tick 1 · Alder moved to Gearwright Workshop.
+save room-ledger
+touch 328 404
+until 120 =Pendulum Core
+touch =Pendulum Core
+until 120 No entries yet.
+save room-ledger-empty
+touch =← Back
+until 120 =⏸ Pause
+touch =⏸ Pause
+until 120 =Leave Session
+touch =Leave Session
+until 300 =▶ Play

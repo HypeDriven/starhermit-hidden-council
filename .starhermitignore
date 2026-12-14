@@ -3,6 +3,7 @@
 tests/
 tools/
 spec.md
+todo.md
 coverart.png
 scores.json
 test-results/

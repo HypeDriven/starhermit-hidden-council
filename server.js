@@ -168,6 +168,27 @@ function shortestPath(from, to) {
 // Initial state
 // ---------------------------------------------------------------------------
 
+// Two rooms with no corridor between them: the saboteurs' shaft.
+const SHAFT_PAIR = ['core', 'cistern'];
+const FAULT_DEADLINE = 24; // elapsed ticks an uncleared fault may last
+const FAULT_WORSENS = 8; // every this many ticks one more repair is needed
+const FAULT_BASE_REPAIRS = 3;
+const JAM_TICKS = 5;
+
+function hasMod(state, m) { return !!state.mods && state.mods.indexOf(m) >= 0; }
+function isJammed(state, a, b) {
+  for (const j of state.jams || []) {
+    if (j.until > state.tick && ((j.a === a && j.b === b) || (j.a === b && j.b === a))) return true;
+  }
+  return false;
+}
+/** Repairs still needed: grows while the fault stays open. */
+function faultRepairsLeft(state) {
+  if (!state.fault) return 0;
+  const age = state.elapsedTicks - state.fault.since;
+  return FAULT_BASE_REPAIRS + Math.floor(age / FAULT_WORSENS) - state.fault.fixes;
+}
+
 const PLAYER_NAMES = ['Alder', 'Blythe', 'Corin', 'Dessa', 'Emmet', 'Farra', 'Gosse', 'Hilde', 'Ivo', 'Juniper', 'Kett', 'Lumen'];
 
 const TASK_LABELS = [
@@ -194,6 +215,7 @@ function createInitialState(config) {
   const saboteurs = {};
   for (let i = 0; i < saboteurCount; i++) saboteurs[order[i]] = true;
 
+  const mods = Array.isArray(config.mods) ? config.mods.slice() : [];
   const players = [];
   for (let i = 0; i < playerCount; i++) {
     players.push({
@@ -205,6 +227,11 @@ function createInitialState(config) {
       room: STATION_ROOMS[i % STATION_ROOMS.length].id,
     });
   }
+
+  // Optional seats: the clerk and the neutral are crew seats picked from the seeded order.
+  const crewOrder = order.filter((i) => !saboteurs[i]);
+  if (mods.indexOf('clerk') >= 0 && crewOrder.length > 1) players[crewOrder[0]].clerk = true;
+  if (mods.indexOf('neutral') >= 0 && crewOrder.length > 3) players[crewOrder[1]].neutral = true;
 
   // Tasks: deterministic rooms + labels from seed.
   const tasks = [];
@@ -218,7 +245,23 @@ function createInitialState(config) {
   const meetingsLeft = {};
   for (const p of players) meetingsLeft[p.id] = meetingsPerPlayer;
 
-  return {
+  const extra = {};
+  if (mods.length) {
+    extra.mods = mods;
+    extra.fault = null; // {room, since, fixes}
+    extra.faultReady = 0; // elapsed tick when the next fault may start
+    extra.jams = []; // {a, b, until}
+    extra.crates = [];
+    if (mods.indexOf('crates') >= 0) {
+      for (let i = 0; i < 2; i++) {
+        const ri = Math.floor(rand01(seed, 6000 + i) * STATION_ROOMS.length);
+        extra.crates.push({ id: 'c' + i, room: STATION_ROOMS[ri].id, open: false });
+      }
+    }
+    extra.shaft = SHAFT_PAIR.slice();
+  }
+
+  return Object.assign({
     v: RULES_VERSION,
     seed,
     sessionId: config.sessionId || ('s' + seed.toString(36)),
@@ -246,7 +289,7 @@ function createInitialState(config) {
     seen: [],
     log: [],
     startedAt: config.startedAt || 0,
-  };
+  }, extra);
 }
 
 // ---------------------------------------------------------------------------
@@ -295,13 +338,23 @@ function legalActions(state, actorId) {
 
   // phase === 'play'
   const room = STATION_ROOMS[roomIndex(p.room)];
-  for (const link of room.links) out.push({ type: 'move', room: link });
+  for (const link of room.links) if (!isJammed(state, p.room, link)) out.push({ type: 'move', room: link });
+
+  if (state.fault && p.room === state.fault.room) out.push({ type: 'repair' });
+  for (const c of state.crates || []) if (!c.open && c.room === p.room) out.push({ type: 'open', crate: c.id });
 
   if (p.role === 'crew') {
     for (const t of state.tasks) {
       if (!t.done && t.room === p.room) out.push({ type: 'task', task: t.id });
     }
   } else {
+    // Look busy: a saboteur may fake an unfinished task in this room.
+    for (const t of state.tasks) {
+      if (!t.done && t.room === p.room) out.push({ type: 'busy', task: t.id });
+    }
+    if (hasMod(state, 'fault') && !state.fault && state.elapsedTicks >= state.faultReady) out.push({ type: 'fault' });
+    if (hasMod(state, 'shafts') && state.shaft.indexOf(p.room) >= 0) out.push({ type: 'shaft', room: state.shaft[0] === p.room ? state.shaft[1] : state.shaft[0] });
+    if (hasMod(state, 'jam')) for (const link of room.links) if (!isJammed(state, p.room, link)) out.push({ type: 'jam', room: link });
     const ready = (state.cooldowns[p.id] || 0) <= state.tick;
     if (ready) {
       const others = alivePlayers(state).filter((q) => q.id !== p.id && q.room === p.room);
@@ -327,8 +380,10 @@ function isLegal(state, actorId, cmd) {
   const acts = legalActions(state, actorId);
   for (const a of acts) {
     if (a.type !== cmd.type) continue;
-    if (a.type === 'move' && a.room === cmd.room) return true;
-    if (a.type === 'task' && a.task === cmd.task) return true;
+    if ((a.type === 'move' || a.type === 'shaft' || a.type === 'jam') && a.room === cmd.room) return true;
+    if (a.type === 'open' && a.crate === cmd.crate) return true;
+    if (a.type === 'repair' || a.type === 'fault') return true;
+    if ((a.type === 'task' || a.type === 'busy') && a.task === cmd.task) return true;
     if (a.type === 'eliminate' && a.target === cmd.target) return true;
     if (a.type === 'report' && a.body === cmd.body) return true;
     if (a.type === 'vote' && a.choice === cmd.choice) return true;
@@ -359,6 +414,11 @@ function checkTerminal(state) {
       logEvent(state, 'end', 'Too many wasted motions. The saboteurs prevail.');
       return;
     }
+  }
+  if (state.fault && state.elapsedTicks - state.fault.since > FAULT_DEADLINE) {
+    state.phase = 'over'; state.winner = 'saboteurs'; state.winReason = 'fault';
+    logEvent(state, 'end', 'The fault ran the shift out. The saboteurs prevail.');
+    return;
   }
   if (tasksRemaining(state) === 0) {
     state.phase = 'over'; state.winner = 'crew'; state.winReason = 'tasks_complete';
@@ -426,6 +486,7 @@ function applyCommand(prevState, cmd) {
       case 'move': {
         if (typeof cmd.room !== 'string' || roomIndex(cmd.room) < 0) return fail('bad_room');
         if (!roomsLinked(p.room, cmd.room)) return fail('not_linked');
+        if (isJammed(state, p.room, cmd.room)) return fail('jammed');
         state.moveCounts[p.id] = (state.moveCounts[p.id] || 0) + 1;
         p.room = cmd.room;
         logEvent(state, 'move', p.name + ' moved to ' + STATION_ROOMS[roomIndex(cmd.room)].name + '.');
@@ -440,6 +501,66 @@ function applyCommand(prevState, cmd) {
         t.done = true;
         t.doneBy = p.id;
         state.stats.tasksBy[p.id] = (state.stats.tasksBy[p.id] || 0) + 1;
+        logEvent(state, 'task', p.name + ' completed: ' + t.label + '.');
+        break;
+      }
+      case 'fault': {
+        if (p.role !== 'saboteur' || !hasMod(state, 'fault')) return fail('not_saboteur');
+        if (state.fault || state.elapsedTicks < state.faultReady) return fail('fault_active');
+        state.fault = { room: p.room, since: state.elapsedTicks, fixes: 0 };
+        logEvent(state, 'fault', 'A fault flares in the ' + STATION_ROOMS[roomIndex(p.room)].name + '.');
+        break;
+      }
+      case 'repair': {
+        if (!state.fault) return fail('no_fault');
+        if (state.fault.room !== p.room) return fail('wrong_room');
+        state.fault.fixes += 1;
+        logEvent(state, 'repair', p.name + ' worked on the fault.');
+        if (faultRepairsLeft(state) <= 0) {
+          state.fault = null;
+          state.faultReady = state.elapsedTicks + 10;
+          logEvent(state, 'repair', 'The fault is cleared.');
+        }
+        break;
+      }
+      case 'shaft': {
+        if (p.role !== 'saboteur' || !hasMod(state, 'shafts')) return fail('not_saboteur');
+        if (state.shaft.indexOf(p.room) < 0 || state.shaft.indexOf(cmd.room) < 0 || cmd.room === p.room) return fail('not_linked');
+        // No log line: the public log simply misses a corridor step.
+        state.moveCounts[p.id] = (state.moveCounts[p.id] || 0) + 1;
+        p.room = cmd.room;
+        break;
+      }
+      case 'jam': {
+        if (p.role !== 'saboteur' || !hasMod(state, 'jam')) return fail('not_saboteur');
+        if (!roomsLinked(p.room, cmd.room)) return fail('not_linked');
+        if (isJammed(state, p.room, cmd.room)) return fail('jammed');
+        state.jams.push({ a: p.room, b: cmd.room, until: state.tick + JAM_TICKS });
+        logEvent(state, 'jam', 'The door between the ' + STATION_ROOMS[roomIndex(p.room)].name + ' and the ' + STATION_ROOMS[roomIndex(cmd.room)].name + ' jams.');
+        const clerk = state.players.filter((x) => x.clerk && x.alive && x.id !== p.id && x.room === p.room)[0];
+        if (clerk) logEvent(state, 'clerk', 'The clerk saw ' + p.name + ' at the jammed door.');
+        break;
+      }
+      case 'open': {
+        const c = (state.crates || []).filter((x) => x.id === cmd.crate)[0];
+        if (!c) return fail('bad_crate');
+        if (c.open) return fail('crate_open');
+        if (c.room !== p.room) return fail('wrong_room');
+        c.open = true;
+        const sabs = aliveSaboteurs(state);
+        const useful = rand01(state.seed, 7000 + state.tick) > 0.5 && sabs.length > 0;
+        const other = STATION_ROOMS[Math.floor(rand01(state.seed, 7500 + state.tick) * STATION_ROOMS.length)].id;
+        const where = useful ? sabs[0].room : other;
+        logEvent(state, 'crate', p.name + ' opened a crate in the ' + STATION_ROOMS[roomIndex(c.room)].name + ': tool marks lead toward the ' + STATION_ROOMS[roomIndex(where)].name + '.');
+        break;
+      }
+      case 'busy': {
+        // Looks exactly like a task line in the public log; nothing completes.
+        if (p.role !== 'saboteur') return fail('not_saboteur');
+        const t = state.tasks.filter((x) => x.id === cmd.task)[0];
+        if (!t) return fail('bad_task');
+        if (t.done) return fail('task_done');
+        if (t.room !== p.room) return fail('wrong_room');
         logEvent(state, 'task', p.name + ' completed: ' + t.label + '.');
         break;
       }
@@ -576,21 +697,37 @@ function aiCommand(state, playerId, cmdId) {
   const rep = acts.filter((a) => a.type === 'report')[0];
   if (rep) return { id: cmdId, type: 'report', player: playerId, body: rep.body };
 
+  const rep2 = acts.filter((a) => a.type === 'repair')[0];
+  if (rep2 && p.role === 'crew') return { id: cmdId, type: 'repair', player: playerId };
+  const crate = acts.filter((a) => a.type === 'open')[0];
+  if (crate && aiRand(state, playerId, 13) > 0.4) return { id: cmdId, type: 'open', player: playerId, crate: crate.crate };
   if (p.role === 'saboteur') {
+    const fa = acts.filter((a) => a.type === 'fault')[0];
+    if (fa && aiRand(state, playerId, 19) > 0.8) return { id: cmdId, type: 'fault', player: playerId };
+    const jm = acts.filter((a) => a.type === 'jam');
+    if (jm.length && aiRand(state, playerId, 23) > 0.85) return { id: cmdId, type: 'jam', player: playerId, room: jm[Math.floor(aiRand(state, playerId, 29) * jm.length)].room };
+    const sh = acts.filter((a) => a.type === 'shaft')[0];
+    if (sh && aiRand(state, playerId, 31) > 0.7) return { id: cmdId, type: 'shaft', player: playerId, room: sh.room };
+    const bz = acts.filter((a) => a.type === 'busy')[0];
+    if (bz && aiRand(state, playerId, 37) > 0.7) return { id: cmdId, type: 'busy', player: playerId, task: bz.task };
     const elim = acts.filter((a) => a.type === 'eliminate');
-    if (elim.length && aiRand(state, playerId, 3) > 0.55) {
+    if (elim.length && aiRand(state, playerId, 3) > 0.4) {
       return { id: cmdId, type: 'eliminate', player: playerId, target: elim[0].target };
     }
   } else {
     const task = acts.filter((a) => a.type === 'task')[0];
-    if (task) return { id: cmdId, type: 'task', player: playerId, task: task.task };
+    // Automata crew are unhurried: a doing-nothing human cannot coast to a win.
+    if (task && aiRand(state, playerId, 41) > 0.5) return { id: cmdId, type: 'task', player: playerId, task: task.task };
   }
 
   // Move toward nearest undone task (crew) or wander toward players (saboteur).
   const moves = acts.filter((a) => a.type === 'move');
   if (!moves.length) return { id: cmdId, type: 'wait', player: playerId };
   let targetRoom = null;
-  if (p.role === 'crew') {
+  if (p.role === 'crew' && state.fault && state.fault.room !== p.room) {
+    const fp = shortestPath(p.room, state.fault.room);
+    if (fp && fp.length > 1) targetRoom = fp[1];
+  } else if (p.role === 'crew') {
     let bestPath = null;
     for (const t of state.tasks) {
       if (t.done) continue;
@@ -650,6 +787,8 @@ function simulate(config, maxCommands) {
 function playerWon(state, playerId) {
   const p = getPlayer(state, playerId);
   if (!p || !state.winner) return false;
+  // The neutral seat's private brief: be alive when the session ends.
+  if (p.neutral) return p.alive;
   return state.winner === (p.role === 'saboteur' ? 'saboteurs' : 'crew');
 }
 
@@ -717,7 +856,7 @@ function replay(config, commands) {
   }
   return { state, hashes, ok, failures };
 }
-return { RULES_VERSION, stableStringify, stateHash, STATION_ROOMS, roomsLinked, shortestPath, TASK_LABELS, createInitialState, alivePlayers, aliveCrew, aliveSaboteurs, tasksRemaining, legalActions, isLegal, applyCommand, aiCommand, simulate, playerWon, scoreBreakdown, compareResults, serialize, deserialize, replay };
+return { RULES_VERSION, stableStringify, stateHash, STATION_ROOMS, roomsLinked, shortestPath, SHAFT_PAIR, FAULT_DEADLINE, FAULT_WORSENS, FAULT_BASE_REPAIRS, JAM_TICKS, isJammed, faultRepairsLeft, TASK_LABELS, createInitialState, alivePlayers, aliveCrew, aliveSaboteurs, tasksRemaining, legalActions, isLegal, applyCommand, aiCommand, simulate, playerWon, scoreBreakdown, compareResults, serialize, deserialize, replay };
 })();
 // RULES:END
 

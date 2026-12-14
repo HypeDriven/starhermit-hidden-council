@@ -18,7 +18,7 @@ station's tasks, and work out which of you is winding the machine backwards.
 | Players | 1 human seat + 3–11 automata solo; up to 12 seats in hosted rooms |
 | Session length | ~2–8 minutes (par is 30–100 ticks depending on stage) |
 | Platforms | A StarHermit engine script game: natively in the StarHermit client, in browsers by the engine's web runtime; desktop and phones, portrait and landscape |
-| Engine | StarHermit engine 1.55.0 (`engine.version=1.55.0`, `engine.minor=55`, capabilities `platform,storage,clipboard`) |
+| Engine | StarHermit engine 1.62.0 (`engine.version=1.62.0`, `engine.minor=62`, capabilities `platform,storage,clipboard`) |
 | Rendering | `starhermit:scene` procedural station (three.js-like) under a `starhermit:ui` immediate-mode interface; post effects are the renderer's (AO, bloom, grade, anti-aliasing) |
 | Build | None: the engine imports the TypeScript entry (`native/main.ts`) and the shared ES modules in `src/` directly; `npm run package` writes the web loader `index.html` and `starhermit-files.json` |
 
@@ -134,11 +134,39 @@ Everything in this section is implemented in `src/rules.js` unless another file 
 | play | `move{room}` | Room is linked to the actor's room. |
 | play | `task{task}` | Actor is crew, task undone and in the actor's room. |
 | play | `eliminate{target}` | Actor is a saboteur, cooldown expired, target is living crew in the same room, **and that target is the only living crew present** (`witnesses.length === 1`). |
+| play | `busy{task}` | Actor is a saboteur; the task is undone and in the actor's room. Writes the same public line as a real task and completes nothing ("look busy"). |
+| play | `fault` | `mods` has `fault`; actor is a saboteur; no fault is burning and the quiet spell after the last one is over. |
+| play | `repair` | A fault is burning in the actor's room (any seat). |
+| play | `shaft{room}` | `mods` has `shafts`; actor is a saboteur in one of the two shaft rooms (`SHAFT_PAIR`: core, cistern). |
+| play | `jam{room}` | `mods` has `jam`; actor is a saboteur; the door to a linked room is not already jammed. |
+| play | `open{crate}` | An unopened crate is in the actor's room (any seat). |
 | play | `report{body}` | An unreported body lies in the actor's room (first only). |
 | play | `call` | `meetingsLeft[actor] > 0`. |
 | play | `wait` | Always. |
 | meeting | `vote{choice}` | Actor has not voted; choice is a living player id or `skip`. |
 | over | — | Empty list. |
+
+### Station mechanics (`config.mods`)
+
+`config.mods` is an opt-in list (`fault`, `crates`, `jam`, `clerk`, `shafts`, `neutral`); a game
+without it has none of the state or actions below, so older saves and replays are unchanged. Journey
+stages 13+ add `fault` and `crates`, 17+ add `jam` and `clerk`, 21+ (six or more seats) add
+`shafts` and `neutral`; the Daily Chime uses all of them. Hosted rooms use none.
+
+- **Fault.** `fault` writes "A fault flares in the …" and stores `{room, since, fixes}`. Crew (or
+  anyone) in that room `repair`; it needs 3 repairs plus one more per 8 ticks it burns
+  (`faultRepairsLeft`). Clearing it logs "The fault is cleared." and blocks a new fault for 10 ticks.
+  If it burns more than 24 elapsed ticks the saboteurs win (`fault`, "The fault ran the shift out."). The progress line shows the repairs left and the ticks left before the shift runs out.
+- **Shaft.** A saboteur in core or cistern crosses to the other with no public log line, leaving a gap
+  where a corridor step would be.
+- **Jam.** A jammed door blocks `move` both ways for 5 ticks (`jammed`); the log records "The door
+  between … jams." and never a name.
+- **Clerk.** One crew seat (seeded) is the clerk; its name shows as "(clerk)" to everyone. If a
+  saboteur jams a door while the clerk stands in the same room, an extra public line names them.
+- **Neutral.** One other crew seat (seeded, never the clerk) has a private brief shown only to the
+  human in that seat: be alive when the session ends. `playerWon` reads that brief for that seat.
+- **Crates.** Two seeded rooms hold a crate. `open` spends the tick and logs an item line whose "tool
+  marks lead toward …" room is either a living saboteur's room or a random one (seeded by the tick).
 
 ### Resolution order (`applyCommand`)
 
@@ -162,9 +190,10 @@ saboteur, credits `stats.correctVotes` to every crew member who voted for them.
 
 1. `elapsedTicks > goals.timeLimit` → saboteurs, `time_limit`.
 2. Total moves > `goals.moveLimit` → saboteurs, `move_limit`.
-3. `tasksRemaining() === 0` → crew, `tasks_complete`.
-4. Saboteurs existed at setup and none are alive → crew, `saboteurs_ejected`.
-5. `aliveSaboteurs >= aliveCrew` → saboteurs, `parity`.
+3. An uncleared fault older than 24 elapsed ticks → saboteurs, `fault`.
+4. `tasksRemaining() === 0` → crew, `tasks_complete`.
+5. Saboteurs existed at setup and none are alive → crew, `saboteurs_ejected`.
+6. `aliveSaboteurs >= aliveCrew` → saboteurs, `parity`.
 
 A tutorial configured with `saboteurCount: 0` is therefore won by finishing tasks, not
 immediately at tick 0 — that is the reason for the "had saboteurs" guard.
@@ -205,9 +234,9 @@ the whole hash chain and reports the first divergence.
 ### Deterministic AI (`aiCommand`)
 
 Automata are pure functions of `(state, playerId)` seeded by `state.seed ^ hash(playerId)` and the
-current tick. Crew report any body in the room, complete a task if one is present, else BFS toward
+current tick. Crew report any body in the room, complete a task with probability ~0.5 per tick when one is present (so a human who only waits cannot coast to a crew win), else BFS toward
 the nearest unfinished task. Saboteurs report bodies too (cover), eliminate when legal with
-probability ~0.45, else BFS toward the nearest living crew with a 20% wander. In council,
+probability ~0.6, else BFS toward the nearest living crew with a 20% wander. In council,
 saboteurs vote for a random living crew member; crew vote for the highest public-suspicion
 candidate 75% of the time and otherwise skip. `simulate(config, limit)` runs a whole headless
 game and is what the content validator uses.
@@ -304,6 +333,8 @@ phone** (≤ 700 px wide): the status panel under the top bar (24 % of the heigh
 lines, kept scrolled to the newest) and the action tray in the thumb zone (at most 38 %), its
 buttons two up. Left-handed controls swap the rails. Long labels wrap inside their buttons; long
 titles wrap. The camera fit widens the frame by the rails' share of the width.
+
+Each pawn wears a nameplate. The local seat's plate reads "{name} (you)"; a clerk's name keeps its clerk mark. The status rail leads with that seat's allegiance — "You are {name} · loyal crew", "You are {name} · the saboteur", or the neutral brief — and the session's "Go" announcement says the same, unless a tutorial step is showing. When a council opens, the camera frames the whole station once so the incident and every name are in view; Map still toggles, and the view stays where the player leaves it after the vote.
 
 Results: the verdict ("The Station Turns Again" / "The Gears Fall Silent"), the council chamber
 illustration (hidden below 520 px of height), the headline (side — reason · your role), the six
@@ -460,7 +491,7 @@ override and preferred-language lookup are the runtime's now.
 
 `starhermit.txt`: `name`, `description`, `owner`, `server=server.js`, `version=1.1.0`,
 `cover=cover.jpg`, `launch=index.html`, `engine.api=1`, `engine.entry=native/main.ts`,
-`engine.version=1.55.0`, `engine.minor=55`, `engine.capabilities=platform,storage,clipboard`, the
+`engine.version=1.62.0`, `engine.minor=62`, `engine.capabilities=platform,storage,clipboard`, the
 eight `control.*` actions with `engine.gamepad.*` defaults and two Options groups.
 
 * *Player* — signed in (the StarHermit client's player, or the page's launch in browsers) or a
@@ -619,9 +650,9 @@ The string tables include complete regional variants for `fr-BE`, `de-BE`, `en-S
 
 <!-- regional-localization:end -->
 
-## Engine 1.55.0
+## Engine 1.62.0
 
-Browser play uses the StarHermit 1.55.0 web runtime on WebGPU, or WebGL 2 where WebGPU is missing. Automatic ray-traced shadows are enabled on supported Vulkan devices, with mapped-shadow fallbacks elsewhere. Packaging creates block-compressed runtime textures and compressed glTF copies, retaining original image fallbacks.
+Browser play uses the StarHermit 1.62.0 web runtime on WebGPU, or WebGL 2 where WebGPU is missing. Automatic ray-traced shadows are enabled on supported Vulkan devices, with mapped-shadow fallbacks elsewhere. Packaging creates block-compressed runtime textures and compressed glTF copies, retaining original image fallbacks.
 
 The help screen replays through retained native UI while its contents, options, layout and key bindings are unchanged.
 
@@ -635,4 +666,6 @@ Higher graphics tiers use native per-object motion blur for moving pieces and ef
 
 On engine 1.53.0 and later, browser play through WebGL 2 compiles a frame's shader programs together and holds that frame until they are linked, blends skinned meshes in one pass, reuses the window pass's depth, and uses a hardware WebGL 2 context when WebGPU's adapter is software.
 
-On engine 1.55.0 (host API minor 55), slow devices get the engine's resolution and quality budget at the lowest graphics levels.
+On engine 1.59.0 (host API minor 59) and later, slow devices get the engine's resolution and quality budget at the lowest graphics levels. The game does not request motion, so device orientation is unused.
+
+On engine 1.62.0 (host API minor 62) the manifest sets no `engine.limits.*`. GPU, mesh, image, heap and instance budgets follow the device and the graphics level in play, held to the level detection recommends. File images fit that level's texture cap (`engine.textures.fit` left on). The station's deck, pads and gratings are canvas textures already sized to the look (at most the level's `maxTextureSize`, 128–1024), so fitting does not apply to them. The station stays under the standing instance cap, so `engine.limits.instances` is unset. The six rim pipes stay separate cylinders: they are parallel decoration, not a connected run. Open selects, including the room ledger, take the runtime's type-ahead.

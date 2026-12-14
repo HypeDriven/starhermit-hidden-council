@@ -23,12 +23,13 @@ import {
   ACESFilmicToneMapping, AdditiveBlending, BoxGeometry, BufferAttribute, BufferGeometry, CanvasTexture, CapsuleGeometry, Color,
   CylinderGeometry, DirectionalLight, Fog, Group, HemisphereLight, Matrix4, Mesh, MeshBasicMaterial, MeshLambertMaterial,
   MeshPhysicalMaterial, MeshStandardMaterial, PMREMGenerator, PerspectiveCamera, Points, PointsMaterial, Quaternion, Raycaster,
-  RepeatWrapping, RoomEnvironment, SRGBColorSpace, SphereGeometry, TorusGeometry, Vector3, mergeGeometries, pointerToNdc,
+  RepeatWrapping, RoomEnvironment, SRGBColorSpace, SphereGeometry, TextLabel, TorusGeometry, Vector3, mergeGeometries, pointerToNdc,
   renderer, scene,
 } from "starhermit:scene";
 import type { Material, Texture } from "starhermit:scene";
 import { OffscreenCanvas, type OffscreenCanvasRenderingContext2D } from "starhermit:canvas";
 import { STATION_ROOMS } from "../src/rules.js";
+import { pawnLabel } from "../src/labels.js";
 import { THEMES } from "../src/content.js";
 import { rand01, smoothstep, clamp } from "../src/util.js";
 import { MOTE_MAX, type Look } from "./quality.ts";
@@ -122,7 +123,7 @@ const hex = (c: Color): string => "#" + c.getHex().toString(16).padStart(6, "0")
 
 // ------------------------------------------------------------------ state
 type Theme = (typeof THEMES)[number];
-type Pawn = { group: Group; body: Mesh; key: Mesh; target: Vector3; id: string; index: number; bob: number };
+type Pawn = { group: Group; body: Mesh; key: Mesh; label: TextLabel; target: Vector3; id: string; index: number; bob: number };
 let look: Look | null = null;
 let theme: Theme = THEMES[0];
 let visualSeed = 1;
@@ -247,6 +248,8 @@ function seg(n: number, min = 6): number { return Math.max(min, Math.round(n * (
 
 function disposeTree(g: Group): void {
   g.traverse((o: Any) => {
+    // TextLabel shares its plane and owns a canvas; dispose() releases that, and the geometry must stay.
+    if (o.isTextLabel) { o.dispose(); return; }
     if (o.geometry) o.geometry.dispose();
     if (o.material) (Array.isArray(o.material) ? o.material : [o.material]).forEach((m: Material) => m.dispose());
   });
@@ -499,13 +502,24 @@ function makePawn(index: number, id: string): Pawn {
   key.position.y = 0.62;
   key.castShadow = true;
   group.add(key);
+  // Screen-sized, so a pulled-back council still reads them. No glyph stroke:
+  // the outline's stroke shares the frame's canvas budget with the frosted rails.
+  const label = new TextLabel("", {
+    units: "pixels", size: 15, color: 0xfff4e0,
+    background: 0x171a26, padding: 0.4, radius: 0.45, depthTest: false, anchor: [0.5, 0],
+  });
+  label.position.y = 1.08;
+  label.renderOrder = 5;
+  group.add(label);
   group.visible = active;
-  return { group, body, key, target: new Vector3(), id, index, bob: index * 1.7 };
+  return { group, body, key, label, target: new Vector3(), id, index, bob: index * 1.7 };
 }
 function clearPawns(): void {
   for (const p of pawns.values()) { scene.remove(p.group); disposeTree(p.group); }
   pawns.clear();
+  pendingNames.clear();
 }
+let named: { state: Any; youId: string } | null = null;
 // A budget change rebuilds the pawns' meshes in place (positions, opacity kept).
 function rebuildPawns(): void {
   for (const pawn of pawns.values()) {
@@ -520,9 +534,34 @@ function rebuildPawns(): void {
     Object.assign(pawn, fresh);
     scene.add(pawn.group);
   }
+  if (named) namePawns(named.state, named.youId);
+}
+const pendingNames = new Map<string, string>();
+function namePawns(state: Any, youId: string): void {
+  for (const p of state.players) {
+    const pawn = pawns.get(p.id);
+    if (!pawn) continue;
+    const text = pawnLabel(state, p.id, youId);
+    // One plate a frame (flushNameplates). Seven bakes beside the first frosted HUD spent the canvas budget.
+    if (pawn.label.text !== text) pendingNames.set(p.id, text);
+    else pendingNames.delete(p.id);
+    const opacity = p.alive ? 1 : 0.5;
+    if (pawn.label.material.opacity !== opacity) pawn.label.material.opacity = opacity;
+  }
+}
+function flushNameplates(): void {
+  if (pendingNames.size === 0) return;
+  const id = pendingNames.keys().next().value as string;
+  const text = pendingNames.get(id)!;
+  const pawn = pawns.get(id);
+  pendingNames.delete(id);
+  if (!pawn || pawn.label.text === text) return;
+  try { pawn.label.text = text; }
+  catch { pendingNames.set(id, text); }
 }
 /** The pawns where the state puts them (alive standing, out lying faded). */
-export function syncState(state: Any): void {
+export function syncState(state: Any, youId = "p0"): void {
+  named = { state, youId };
   const seen = new Set<string>();
   state.players.forEach((p: Any, i: number) => {
     seen.add(p.id);
@@ -541,7 +580,8 @@ export function syncState(state: Any): void {
     (pawn.body.material as Any).opacity = p.alive ? 1 : 0.35;
     pawn.body.rotation.z = p.alive ? 0 : PI / 2;
   });
-  for (const [id, pawn] of pawns) if (!seen.has(id)) { scene.remove(pawn.group); disposeTree(pawn.group); pawns.delete(id); }
+  for (const [id, pawn] of pawns) if (!seen.has(id)) { scene.remove(pawn.group); disposeTree(pawn.group); pawns.delete(id); pendingNames.delete(id); }
+  namePawns(state, youId);
 }
 
 // ------------------------------------------------------------------ selection / previews
@@ -631,6 +671,11 @@ function placeOverview(snap: boolean): void {
   const k = fitScale(8.4, 6.2) * 1.05;
   moveCamera(new Vector3(lookAt.x, CAM_FRAME.height * k, lookAt.z + CAM_FRAME.dist * 0.55 * k), lookAt, snap);
 }
+/** Frame the whole station (a council) or the focused room. */
+export function setOverview(on: boolean, snap = false): void {
+  if (on) placeOverview(snap);
+  else placeCamera(focusRoom || "core", snap);
+}
 /** Whole-station overview ↔ room view (the Map control); whether the overview is on. */
 export function toggleOverview(): boolean {
   if (overview) placeCamera(focusRoom || "core", false); else placeOverview(false);
@@ -649,6 +694,7 @@ export function update(dtRaw: number, width: number, height: number, paused: boo
     const a = width / height;
     if (Math.abs(a - aspect) > 1e-4) { aspect = a; camera.aspect = a; camera.updateProjectionMatrix(); refit(); }
   }
+  flushNameplates();
   if (!active || paused) return;
   time += dt;
   if (camAnim) {

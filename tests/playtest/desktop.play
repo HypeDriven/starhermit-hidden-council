@@ -1,0 +1,28 @@
+# viewport 1440x900@1
+# Competitive desktop player: Journey stage 2, move, hint, council vote, results.
+until 600 Hidden Council
+frames 30
+save 01-title
+click =Journey
+until 180 Oil and Ink
+frames 12
+save 02-journey
+click =Oil and Ink — difficulty 1
+until 180 Expected length
+frames 15
+save 03-setup
+click =Begin
+until 400 Your move
+frames 180
+save 04-station
+frames 240
+save 05-watch
+until 3000 Council in session
+frames 25
+save 06-council
+click =Vote: skip
+frames 30
+save 07-voted
+until 4000 Score breakdown
+frames 40
+save 08-results
