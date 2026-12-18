@@ -18,7 +18,7 @@ station's tasks, and work out which of you is winding the machine backwards.
 | Players | 1 human seat + 3–11 automata solo; up to 12 seats in hosted rooms |
 | Session length | ~2–8 minutes (par is 30–100 ticks depending on stage) |
 | Platforms | A StarHermit engine script game: natively in the StarHermit client, in browsers by the engine's web runtime; desktop and phones, portrait and landscape |
-| Engine | StarHermit engine 1.71.0 (`engine.version=1.71.0`, `engine.minor=70`, capabilities `platform,storage,clipboard`) |
+| Engine | StarHermit engine 1.72.0 (`engine.version=1.72.0`, `engine.minor=71`, capabilities `platform,storage,clipboard`) |
 | Rendering | `starhermit:scene` procedural station (three.js-like) under a `starhermit:ui` immediate-mode interface; post effects are the renderer's (AO, bloom, grade, anti-aliasing) |
 | Build | None: the engine imports the TypeScript entry (`native/main.ts`) and the shared ES modules in `src/` directly; `npm run package` writes the web loader `index.html` and `starhermit-files.json` |
 
@@ -491,7 +491,7 @@ override and preferred-language lookup are the runtime's now.
 
 `starhermit.txt`: `name`, `description`, `owner`, `server=server.js`, `version=1.1.0`,
 `cover=cover.jpg`, `launch=index.html`, `engine.api=1`, `engine.entry=native/main.ts`,
-`engine.version=1.71.0`, `engine.minor=70`, `engine.capabilities=platform,storage,clipboard`, the
+`engine.version=1.72.0`, `engine.minor=71`, `engine.capabilities=platform,storage,clipboard`, the
 eight `control.*` actions with `engine.gamepad.*` defaults and two Options groups.
 
 * *Player* — signed in (the StarHermit client's player, or the page's launch in browsers) or a
@@ -650,9 +650,9 @@ The string tables include complete regional variants for `fr-BE`, `de-BE`, `en-S
 
 <!-- regional-localization:end -->
 
-## Engine 1.71.0
+## Engine 1.72.0
 
-Browser play uses the StarHermit 1.71.0 web runtime on WebGPU, or WebGL 2 where WebGPU is missing. Automatic ray-traced shadows are enabled on supported Vulkan devices, with mapped-shadow fallbacks elsewhere. Packaging creates block-compressed runtime textures and compressed glTF copies, retaining original image fallbacks.
+Browser play uses the StarHermit 1.72.0 web runtime on WebGPU, or WebGL 2 where WebGPU is missing. Automatic ray-traced shadows are enabled on supported Vulkan devices, with mapped-shadow fallbacks elsewhere. Packaging creates block-compressed runtime textures and compressed glTF copies, retaining original image fallbacks.
 
 The help screen replays through retained native UI while its contents, options, layout and key bindings are unchanged.
 
@@ -668,4 +668,4 @@ On engine 1.53.0 and later, browser play through WebGL 2 compiles a frame's shad
 
 On engine 1.59.0 (host API minor 59) and later, slow devices get the engine's resolution and quality budget at the lowest graphics levels. The game does not request motion, so device orientation is unused.
 
-On engine 1.71.0 (host API minor 70) the manifest sets no `engine.limits.*`. GPU, mesh, image, heap and instance budgets follow the device and the graphics level in play, held to the level detection recommends. File images fit that level's texture cap (`engine.textures.fit` left on). The station's deck, pads and gratings are canvas textures already sized to the look (at most the level's `maxTextureSize`, 128–1024), so fitting does not apply to them. The station stays under the standing instance cap, so `engine.limits.instances` is unset. The six rim pipes stay separate cylinders: they are parallel decoration, not a connected run. Open selects, including the room ledger, take the runtime's type-ahead.
+On engine 1.72.0 (host API minor 71) the manifest sets no `engine.limits.*`. GPU, mesh, image, heap and instance budgets follow the device and the graphics level in play, held to the level detection recommends. File images fit that level's texture cap (`engine.textures.fit` left on). The station's deck, pads and gratings are canvas textures already sized to the look (at most the level's `maxTextureSize`, 128–1024), so fitting does not apply to them. The station stays under the standing instance cap, so `engine.limits.instances` is unset. The six rim pipes stay separate cylinders: they are parallel decoration, not a connected run. Open selects, including the room ledger, take the runtime's type-ahead.
